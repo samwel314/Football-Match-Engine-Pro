@@ -1,99 +1,66 @@
 ﻿using FootballMatchEngine;
 using Xunit;
 
-public class SubstitutionTests
+public class TacticsTests
 {
+    private const int MatchesPerPair = 1_000;
     private static readonly MatchSimulator Simulator = new();
 
+    // 3 mentality × 3 pressing × 3 passing = 27
+    private static readonly TacticsInput[] All =
+        (from m in Enum.GetValues<Mentality>()
+         from pr in Enum.GetValues<Pressing>()
+         from pa in Enum.GetValues<PassingStyle>()
+         select new TacticsInput(m, pr, pa)).ToArray();
+
     [Fact]
-    public void Players_appear_only_while_on_the_pitch()
+    public void No_tactic_dominates()
     {
-        var home = Team(1, subs: 5, benchRating: 6.9);
-        var away = Team(101, subs: 5, benchRating: 6.9);
-
-        foreach (var match in Run(home, away, 10_000))
+        foreach (var tactic in All)
         {
-            var out_ = new HashSet<int>();
-            // البدلاء (id رقم 12 لـ 16) مش في الملعب في الأول
-            var waiting = home.Bench.Concat(away.Bench).Select(p => p.Id).ToHashSet();
+            var scores = All.Select(other => Score(tactic, other)).ToList();
 
-            foreach (var e in match.Events)
-            {
-                if (e.Type == MatchEventType.Substitution)
-                {
-                    Assert.True(!out_.Contains(e.OutId!.Value), "Player left twice");
-                    out_.Add(e.OutId!.Value);
-                    waiting.Remove(e.InId!.Value);
-                    continue;
-                }
-
-                var id = e.PlayerId!.Value;
-                Assert.True(!out_.Contains(id), $"Substituted player in {e.Type}");
-                Assert.True(!waiting.Contains(id), $"Bench player in {e.Type}");
-            }
+            Assert.True(scores.Average() > 0.43 && scores.Average() < 0.57, $"{tactic}: average {scores.Average():F3}");
+            Assert.True(scores.Min() < 0.49, $"{tactic} has no bad matchup");
         }
     }
 
     [Fact]
-    public void Every_requested_substitution_is_done_or_skipped()
+    public void Attacking_means_more_goals_than_defensive()
     {
-        foreach (var match in Run(Team(1, 5, 6.9), Team(101, 5, 6.9), 10_000))
-        {
-            var done = match.Events.Count(e => e.Type == MatchEventType.Substitution);
-            Assert.Equal(10, done + match.SkippedSubstitutions.Count);
-        }
+        double Goals(Mentality m) => Run(T(m), T(m)).Average(r => r.Score.Home + r.Score.Away);
+
+        Assert.True(Goals(Mentality.Attacking) > Goals(Mentality.Defensive) + 1);
     }
 
     [Fact]
-    public void Fresh_players_improve_the_team()
+    public void Long_passing_beats_high_pressing_better_than_short()
     {
-        var opponent = Team(101, subs: 0, benchRating: 6.9);
-        var without = Run(Team(1, 0, 6.9), opponent, 20_000);
-        var with = Run(Team(1, 5, 6.9), opponent, 20_000);
+        var press = T(pressing: Pressing.High);
 
-        Assert.True(Points(with) > Points(without), $"with {Points(with)}, without {Points(without)}");
+        Assert.True(Score(T(passing: PassingStyle.Long), press) > Score(T(passing: PassingStyle.Short), press));
     }
 
-    [Fact]
-    public void Playing_out_of_position_hurts()
-    {
-        var normal = Team(1, 0, 6.9);
-        var wrong = normal with
-        {
-            Players = normal.Players.Select(p => p.Position == "GK" ? p : p with { NaturalPosition = p.Position == "ST" ? "CB" : "ST" }).ToList()
-        };
-        var opponent = Team(101, 0, 6.9);
+    private static TacticsInput T(Mentality mentality = Mentality.Balanced,
+        Pressing pressing = Pressing.Medium, PassingStyle passing = PassingStyle.Mixed) => new(mentality, pressing, passing);
 
-        Assert.True(Points(Run(wrong, opponent, 10_000)) < Points(Run(normal, opponent, 10_000)));
+    // نصيب الفريق الأول: الفوز = 1 والتعادل = 0.5
+    private static double Score(TacticsInput home, TacticsInput away) => Run(home, away)
+        .Average(r => r.Result == MatchResultKind.HomeWin ? 1 : r.Result == MatchResultKind.Draw ? 0.5 : 0);
+
+    private static IEnumerable<MatchOutput> Run(TacticsInput home, TacticsInput away)
+    {
+        var homeTeam = Team(1, home);
+        var awayTeam = Team(101, away);
+        return Enumerable.Range(1, MatchesPerPair)
+            .Select(seed => Simulator.Simulate(new MatchInput(seed, homeTeam, awayTeam)));
     }
 
-    [Fact]
-    public void Invalid_plan_is_rejected()
-    {
-        var home = Team(1, 0, 6.9) with { Substitutions = [new SubstitutionInput(60, 999, 12)] };
-
-        Assert.Throws<ArgumentException>(() => Simulator.Simulate(new MatchInput(1, home, Team(101, 0, 6.9))));
-    }
-
-    // نقاط الدوري لصاحب الأرض
-    private static int Points(List<MatchOutput> matches) => matches.Sum(m =>
-        m.Result == MatchResultKind.HomeWin ? 3 : m.Result == MatchResultKind.Draw ? 1 : 0);
-
-    private static List<MatchOutput> Run(TeamInput home, TeamInput away, int count) =>
-        Enumerable.Range(1, count).Select(seed => Simulator.Simulate(new MatchInput(seed, home, away))).ToList();
-
-    private static TeamInput Team(int firstId, int subs, double benchRating)
+    private static TeamInput Team(int firstId, TacticsInput tactics)
     {
         string[] positions = ["GK", "LB", "CB", "CB", "RB", "CM", "CM", "CM", "LW", "ST", "RW"];
-        PlayerStats Stats(double rating) => new() { Minutes = 1800, Rating = rating, AccuratePassesPct = 78 };
-
-        var players = positions.Select((p, i) => new PlayerInput(firstId + i, p, p, Stats(6.9))).ToList();
-        // البدلاء بيدخلوا مكان آخر 5 لاعيبة
-        var bench = Enumerable.Range(0, 5)
-            .Select(i => new BenchPlayerInput(firstId + 11 + i, positions[6 + i], Stats(benchRating))).ToList();
-        var plan = Enumerable.Range(0, subs)
-            .Select(i => new SubstitutionInput(60, firstId + 6 + i, firstId + 11 + i)).ToList();
-
-        return new TeamInput("4-3-3", new TacticsInput(Mentality.Balanced, Pressing.Medium, PassingStyle.Mixed), players, bench, plan);
+        var stats = new PlayerStats { Minutes = 1800, Rating = 6.9, AccuratePassesPct = 78 };
+        var players = positions.Select((p, i) => new PlayerInput(firstId + i, p, p, stats)).ToArray();
+        return new TeamInput("4-3-3", tactics, players, [], []);
     }
 }

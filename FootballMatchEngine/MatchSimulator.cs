@@ -32,6 +32,7 @@ public sealed class MatchSimulator
             var control = (homeRating - awayRating) * _parameters.PossessionPerRatingPoint
                 + (TeamPassing(home) - TeamPassing(away)) * _parameters.PossessionPerPassPoint
                 + (home.OnPitch.Count - away.OnPitch.Count) * _parameters.PossessionPerPlayerAdvantage
+                + TacticalControl(home, away) - TacticalControl(away, home)
                 + _parameters.HomeAdvantage;
             var baseHomeShare = 1 / (1 + Math.Exp(-control));
             var homeShare = Math.Clamp(baseHomeShare + NextCentered(random) * _parameters.PossessionNoisePerMinute, 0.05, 0.95);
@@ -45,7 +46,8 @@ public sealed class MatchSimulator
             var probability = Math.Clamp(_parameters.GoalProbabilityPerPossessionMinute
                     * Math.Exp(ratingGap * _parameters.ChanceImpactPerRatingPoint)
                     * Math.Exp(playerGap * _parameters.PossessionPerPlayerAdvantage)
-                    * TeamScoringQuality(attacking) / GoalkeeperQuality(defending),
+                    * TeamScoringQuality(attacking) / GoalkeeperQuality(defending)
+                    * TacticalChance(attacking, defending),
                 _parameters.MinimumGoalProbability, _parameters.MaximumGoalProbability);
 
             if (random.NextDouble() < probability)
@@ -122,10 +124,73 @@ public sealed class MatchSimulator
         }
     }
 
+    // ---------- Tactics ----------
+
+    private double TacticalControl(TeamState team, TeamState opponent)
+    {
+        var tactics = team.Input.Tactics;
+        var control = tactics.Pressing switch
+        {
+            Pressing.High => _parameters.PressingControlBonus,
+            Pressing.Low => -_parameters.PressingControlBonus,
+            _ => 0
+        };
+
+        if (tactics.Passing == PassingStyle.Short)
+            control += _parameters.ShortPassingControlBonus
+                + (TeamPassing(team) - _parameters.LeaguePassAccuracy) * _parameters.ShortPassingControlPerPassPoint;
+        else if (tactics.Passing == PassingStyle.Long)
+            control -= _parameters.LongPassingControlPenalty;
+
+        // High pressing hurts a team that builds up with short passes
+        if (tactics.Pressing == Pressing.High && opponent.Input.Tactics.Passing == PassingStyle.Short)
+            control += _parameters.HighPressAgainstShortBonus;
+
+        return control;
+    }
+
+    private double TacticalChance(TeamState attacking, TeamState defending)
+    {
+        var own = attacking.Input.Tactics;
+        var other = defending.Input.Tactics;
+        // A team's mentality changes the chances at both ends
+        var chance = MentalityMultiplier(own.Mentality) * MentalityMultiplier(other.Mentality);
+
+        if (own.Passing == PassingStyle.Long)
+        {
+            chance *= _parameters.LongPassingChanceMultiplier;
+            if (other.Pressing == Pressing.High) chance *= _parameters.LongBallAgainstHighPressMultiplier;
+        }
+        if (own.Passing == PassingStyle.Short && other.Pressing == Pressing.Low)
+            chance *= _parameters.ShortAgainstLowPressChanceMultiplier;
+
+        // Short passing with poor accuracy gives the opponent chances
+        if (other.Passing == PassingStyle.Short)
+            chance *= 1 + Math.Max(0, _parameters.LeaguePassAccuracy - TeamPassing(defending)) * _parameters.ShortPassingRiskPerPassPoint;
+
+        return chance;
+    }
+
+    private double MentalityMultiplier(Mentality mentality) => mentality switch
+    {
+        Mentality.Attacking => _parameters.AttackingChanceMultiplier,
+        Mentality.Defensive => _parameters.DefensiveChanceMultiplier,
+        _ => 1
+    };
+
     // ---------- Player and team strength ----------
 
-    private double Fatigue(Participant player, int minute) =>
-        IsGoalkeeper(player.Position) ? 0 : (minute - player.EnteredMinute) / 90.0 * _parameters.FatigueRatingDropPer90;
+    private double Fatigue(TeamState team, Participant player, int minute)
+    {
+        if (IsGoalkeeper(player.Position)) return 0;
+        var pressing = team.Input.Tactics.Pressing switch
+        {
+            Pressing.High => _parameters.HighPressingFatigueMultiplier,
+            Pressing.Low => _parameters.LowPressingFatigueMultiplier,
+            _ => 1
+        };
+        return (minute - player.EnteredMinute) / 90.0 * _parameters.FatigueRatingDropPer90 * pressing;
+    }
 
     private double PositionPenalty(Participant player)
     {
@@ -151,7 +216,7 @@ public sealed class MatchSimulator
     }
 
     private double TeamRating(TeamState team, int minute) => team.OnPitch.Average(p =>
-        Shrink(p.Stats, p.Stats?.Rating, _parameters.LeagueRating) - Fatigue(p, minute) - PositionPenalty(p));
+        Shrink(p.Stats, p.Stats?.Rating, _parameters.LeagueRating) - Fatigue(team, p, minute) - PositionPenalty(p));
 
     private double TeamPassing(TeamState team) => team.OnPitch.Average(p =>
         Shrink(p.Stats, p.Stats?.AccuratePassesPct, _parameters.LeaguePassAccuracy));
@@ -193,7 +258,13 @@ public sealed class MatchSimulator
             + (ShrunkPer90(p.Stats, p.Stats?.Fouls, _parameters.LeagueFoulsPer90) - _parameters.LeagueFoulsPer90) * _parameters.FoulRateImpact
             - (ShrunkPer90(p.Stats, p.Stats?.Tackles, _parameters.LeagueTacklesPer90) - _parameters.LeagueTacklesPer90)
                 * _parameters.FoulRateImpact * _parameters.TacklesReduceFoulRateFactor, 0.65, 1.35));
-        return Math.Clamp(_parameters.FoulProbabilityPerMinute * rate * (players.Length / 10.0), 0, 0.8);
+        var pressing = team.Input.Tactics.Pressing switch
+        {
+            Pressing.High => _parameters.HighPressingFoulMultiplier,
+            Pressing.Low => _parameters.LowPressingFoulMultiplier,
+            _ => 1
+        };
+        return Math.Clamp(_parameters.FoulProbabilityPerMinute * rate * pressing * (players.Length / 10.0), 0, 0.8);
     }
 
     private Participant SelectFouler(TeamState team, SeededRandom random)
@@ -242,7 +313,7 @@ public sealed class MatchSimulator
         var players = team.Outfield;
         if (players.Length == 0) return team.OnPitch[0];
         var weights = players.Select(p => PositionScoringWeight(p.Position) * PlayerScoringQuality(p)
-            * Math.Exp(-0.3 * (Fatigue(p, minute) + PositionPenalty(p)))).ToArray();
+            * Math.Exp(-0.3 * (Fatigue(team, p, minute) + PositionPenalty(p)))).ToArray();
         return SelectWeighted(players, weights, random);
     }
 
@@ -301,6 +372,8 @@ public sealed class MatchSimulator
     {
         ValidateTeam(input.Home, nameof(input.Home));
         ValidateTeam(input.Away, nameof(input.Away));
+        ArgumentNullException.ThrowIfNull(input.Home.Tactics);
+        ArgumentNullException.ThrowIfNull(input.Away.Tactics);
         var ids = input.Home.Players.Select(p => p.Id).Concat(input.Home.Bench.Select(p => p.Id))
             .Concat(input.Away.Players.Select(p => p.Id)).Concat(input.Away.Bench.Select(p => p.Id)).ToArray();
         if (ids.Distinct().Count() != ids.Length) throw new ArgumentException("Player IDs must be unique across both teams and benches.", nameof(input));

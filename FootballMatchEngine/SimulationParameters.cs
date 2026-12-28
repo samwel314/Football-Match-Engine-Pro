@@ -3,7 +3,7 @@ namespace FootballMatchEngine;
 /// <summary>All tunable simulation values live here.</summary>
 public sealed record SimulationParameters
 {
-    public string EngineVersion { get; init; } = "1.3.0";
+    public string EngineVersion { get; init; } = "1.4.0";
     public int MatchMinutes { get; init; } = 90;
     public int MaxSubstitutions { get; init; } = 5;
     public double HomeAdvantage { get; init; } = 0;
@@ -44,4 +44,21 @@ public sealed record SimulationParameters
     public double DirectRedProbabilityPerFoul { get; init; } = 0.001;
     public double PenaltyProbabilityPerFoul { get; init; } = 0.012;
     public double PenaltyConversionProbability { get; init; } = 0.76;
+
+    // Tactics (Balanced / Medium / Mixed are neutral)
+    public double AttackingChanceMultiplier { get; init; } = 1.18;
+    public double DefensiveChanceMultiplier { get; init; } = 0.84;
+    public double PressingControlBonus { get; init; } = 0.20;
+    public double HighPressingFatigueMultiplier { get; init; } = 1.20;
+    public double LowPressingFatigueMultiplier { get; init; } = 0.82;
+    public double HighPressingFoulMultiplier { get; init; } = 1.20;
+    public double LowPressingFoulMultiplier { get; init; } = 0.85;
+    public double ShortPassingControlBonus { get; init; } = 0.12;
+    public double ShortPassingControlPerPassPoint { get; init; } = 0.02;
+    public double ShortPassingRiskPerPassPoint { get; init; } = 0.02;
+    public double LongPassingControlPenalty { get; init; } = 0.18;
+    public double LongPassingChanceMultiplier { get; init; } = 1.08;
+    public double LongBallAgainstHighPressMultiplier { get; init; } = 1.30;
+    public double HighPressAgainstShortBonus { get; init; } = 0.12;
+    public double ShortAgainstLowPressChanceMultiplier { get; init; } = 1.10;
 }

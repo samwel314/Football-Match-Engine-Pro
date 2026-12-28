@@ -2,66 +2,41 @@
 
 var simulator = new MatchSimulator();
 
-// صاحب الأرض: 3 تبديلات. الضيف: من غير.
-var home = CreateTeam(1, [new(60, 11, 12), new(70, 10, 13), new(80, 6, 14)]);
-var away = CreateTeam(101, []);
+// غيّر الخطط دي وجرب
+var balanced = new TacticsInput(Mentality.Balanced, Pressing.Medium, PassingStyle.Mixed);
+var attacking = new TacticsInput(Mentality.Attacking, Pressing.High, PassingStyle.Short);
+var defensive = new TacticsInput(Mentality.Defensive, Pressing.Low, PassingStyle.Long);
+var highPress = balanced with { Pressing = Pressing.High };
 
-// 1) ماتش واحد بالتفاصيل (غيّر الـ seed وشوف ماتش تاني)
-var match = simulator.Simulate(new MatchInput(12345, home, away));
-Console.WriteLine($"{match.Score.Home} - {match.Score.Away} | Possession {match.Possession.Home}% - {match.Possession.Away}%");
+Run("Attacking vs Defensive", attacking, defensive);
+Run("Defensive vs Defensive", defensive, defensive);
+Run("Short passing vs High press", balanced with { Passing = PassingStyle.Short }, highPress);
+Run("Long passing vs High press", balanced with { Passing = PassingStyle.Long }, highPress);
 
-foreach (var e in match.Events.Where(e => e.Type != MatchEventType.Foul))
+void Run(string title, TacticsInput homeTactics, TacticsInput awayTactics)
 {
-    var details = e.Type == MatchEventType.Substitution
-        ? $"in {e.InId}, out {e.OutId}"
-        : $"player {e.PlayerId}";
-    Console.WriteLine($"{e.Minute,2}' {e.Team,-4} {e.Type,-13} {details}");
-}
+    const int n = 10_000;
+    var home = CreateTeam(1, homeTactics);
+    var away = CreateTeam(101, awayTactics);
 
-foreach (var s in match.SkippedSubstitutions)
-    Console.WriteLine($"{s.Minute}' skipped {s.InId}: {s.Reason}");
-
-// 2) هل التبديلات بتفرق؟
-Run("From bench: 3 subs", home);
-Run("No subs", home with { Substitutions = [] });
-
-void Run(string title, TeamInput team)
-{
-    const int n = 20_000;
     var results = Enumerable.Range(1, n)
-        .Select(seed => simulator.Simulate(new MatchInput(seed, team, away)))
+        .Select(seed => simulator.Simulate(new MatchInput(seed, home, away)))
         .ToList();
 
     double Percent(MatchResultKind kind) => results.Count(r => r.Result == kind) * 100.0 / n;
+    double PerMatch(MatchEventType type) => results.Sum(r => r.Events.Count(e => e.Type == type)) / (double)n;
 
-    Console.WriteLine($"\n{title}: Win {Percent(MatchResultKind.HomeWin):F1}% | Draw {Percent(MatchResultKind.Draw):F1}% | Loss {Percent(MatchResultKind.AwayWin):F1}%");
-    Console.WriteLine($"Goals for {results.Average(r => r.Score.Home):F2}, against {results.Average(r => r.Score.Away):F2}");
+    Console.WriteLine($"\n=== {title} ===");
+    Console.WriteLine($"Win {Percent(MatchResultKind.HomeWin):F1}% | Draw {Percent(MatchResultKind.Draw):F1}% | Loss {Percent(MatchResultKind.AwayWin):F1}%");
+    Console.WriteLine($"Goals {results.Average(r => r.Score.Home):F2} - {results.Average(r => r.Score.Away):F2} | Possession {results.Average(r => r.Possession.Home):F1}%");
+    Console.WriteLine($"Fouls {PerMatch(MatchEventType.Foul):F1} | Yellow {PerMatch(MatchEventType.YellowCard):F2}");
 }
 
-static TeamInput CreateTeam(int firstId, SubstitutionInput[] subs)
+static TeamInput CreateTeam(int firstId, TacticsInput tactics)
 {
     string[] positions = ["GK", "LB", "CB", "CB", "RB", "CM", "CM", "CM", "LW", "ST", "RW"];
+    var stats = new PlayerStats { Minutes = 1800, Rating = 6.9, AccuratePassesPct = 78 };
+    var players = positions.Select((p, i) => new PlayerInput(firstId + i, p, p, stats)).ToList();
 
-    PlayerStats Stats(string position) => new()
-    {
-        Minutes = 1800,
-        Rating = 6.9,
-        AccuratePassesPct = 78,
-        Goals = position == "GK" ? 0 : position == "ST" ? 10 : 2,
-        ShotsTotal = position == "GK" ? 0 : position == "ST" ? 55 : 25
-    };
-
-    var players = positions
-        .Select((p, i) => new PlayerInput(firstId + i, p, p, Stats(p)))
-        .ToList();
-
-    // الدكة: 12 جناح، 13 مهاجم، 14 وسط
-    string[] benchPositions = ["RW", "ST", "CM"];
-    var bench = benchPositions
-        .Select((p, i) => new BenchPlayerInput(firstId + 11 + i, p, Stats(p)))
-        .ToList();
-
-    return new TeamInput("4-3-3",
-        new TacticsInput(Mentality.Balanced, Pressing.Medium, PassingStyle.Mixed),
-        players, bench, subs);
+    return new TeamInput("4-3-3", tactics, players, [], []);
 }
