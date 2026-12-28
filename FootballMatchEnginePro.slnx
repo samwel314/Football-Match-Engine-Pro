@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="FootballMatchEngine.Console/FootballMatchEngine.Console.csproj" />
+  <Project Path="FootballMatchEngine.Tests/FootballMatchEngine.Tests.csproj" Id="f96c01c8-7802-4628-88f7-bc691fc475a2" />
   <Project Path="FootballMatchEngine/FootballMatchEngine.csproj" />
 </Solution>

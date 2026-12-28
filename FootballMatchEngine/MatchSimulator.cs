@@ -12,33 +12,39 @@ public sealed class MatchSimulator
         Validate(input);
 
         var random = new SeededRandom(input.Seed);
+        var home = new TeamState(input.Home);
+        var away = new TeamState(input.Away);
         var homePossession = 0;
         var homeGoals = 0;
         var awayGoals = 0;
         var events = new List<MatchEvent>();
 
-        // Team strength is what decides control of the ball and chance quality.
         var homeRating = TeamAverage(input.Home, s => s.Rating, _parameters.LeagueRating);
         var awayRating = TeamAverage(input.Away, s => s.Rating, _parameters.LeagueRating);
         var homePassing = TeamAverage(input.Home, s => s.AccuratePassesPct, _parameters.LeaguePassAccuracy);
         var awayPassing = TeamAverage(input.Away, s => s.AccuratePassesPct, _parameters.LeaguePassAccuracy);
-        var control = (homeRating - awayRating) * _parameters.PossessionPerRatingPoint
-            + (homePassing - awayPassing) * _parameters.PossessionPerPassPoint
-            + _parameters.HomeAdvantage;
-        var baseHomeShare = 1 / (1 + Math.Exp(-control)); // equal teams => 0.5
 
         for (var minute = 1; minute <= _parameters.MatchMinutes; minute++)
         {
+            var control = (homeRating - awayRating) * _parameters.PossessionPerRatingPoint
+                + (homePassing - awayPassing) * _parameters.PossessionPerPassPoint
+                + (home.Active.Count - away.Active.Count) * _parameters.PossessionPerPlayerAdvantage
+                + _parameters.HomeAdvantage;
+            var baseHomeShare = 1 / (1 + Math.Exp(-control));
             var homeShare = Math.Clamp(baseHomeShare + NextCentered(random) * _parameters.PossessionNoisePerMinute, 0.05, 0.95);
             var homeHasBall = random.NextDouble() < homeShare;
             if (homeHasBall) homePossession++;
 
-            var attacking = homeHasBall ? input.Home : input.Away;
-            var defending = homeHasBall ? input.Away : input.Home;
+            var attacking = homeHasBall ? home : away;
+            var defending = homeHasBall ? away : home;
             var quality = TeamScoringQuality(attacking);
             var keeperQuality = GoalkeeperQuality(defending);
             var ratingGap = homeHasBall ? homeRating - awayRating : awayRating - homeRating;
-            var probability = Math.Clamp(_parameters.GoalProbabilityPerPossessionMinute * Math.Exp(ratingGap * _parameters.ChanceImpactPerRatingPoint) * quality / keeperQuality,
+            var playerGap = attacking.Active.Count - defending.Active.Count;
+            var probability = Math.Clamp(_parameters.GoalProbabilityPerPossessionMinute
+                    * Math.Exp(ratingGap * _parameters.ChanceImpactPerRatingPoint)
+                    * Math.Exp(playerGap * _parameters.PossessionPerPlayerAdvantage)
+                    * quality / keeperQuality,
                 _parameters.MinimumGoalProbability, _parameters.MaximumGoalProbability);
 
             if (random.NextDouble() < probability)
@@ -46,6 +52,27 @@ public sealed class MatchSimulator
                 var scorer = SelectScorer(attacking, random);
                 if (homeHasBall) homeGoals++; else awayGoals++;
                 events.Add(new MatchEvent(minute, homeHasBall ? TeamSide.Home : TeamSide.Away, MatchEventType.Goal, scorer.Id));
+            }
+
+            if (random.NextDouble() < FoulProbability(defending))
+            {
+                var fouler = SelectFouler(defending, random);
+                events.Add(new MatchEvent(minute, homeHasBall ? TeamSide.Away : TeamSide.Home, MatchEventType.Foul, fouler.Id));
+                ApplyCard(fouler, defending, homeHasBall ? TeamSide.Away : TeamSide.Home, minute, random, events);
+
+                if (random.NextDouble() < _parameters.PenaltyProbabilityPerFoul)
+                {
+                    var taker = SelectScorer(attacking, random);
+                    if (random.NextDouble() < _parameters.PenaltyConversionProbability)
+                    {
+                        if (homeHasBall) homeGoals++; else awayGoals++;
+                        events.Add(new MatchEvent(minute, homeHasBall ? TeamSide.Home : TeamSide.Away, MatchEventType.PenaltyGoal, taker.Id));
+                    }
+                    else
+                    {
+                        events.Add(new MatchEvent(minute, homeHasBall ? TeamSide.Home : TeamSide.Away, MatchEventType.PenaltyMissed, taker.Id));
+                    }
+                }
             }
         }
 
@@ -65,11 +92,11 @@ public sealed class MatchSimulator
             return confidence * x + (1 - confidence) * prior;
         });
 
-    private double TeamScoringQuality(TeamInput team)
+    private double TeamScoringQuality(TeamState team)
     {
-        var outfield = team.Players.Where(p => !IsGoalkeeper(p.Position)).ToArray();
-        var qualities = outfield.Select(PlayerScoringQuality).OrderDescending().Take(5).ToArray();
-        return qualities.Length == 0 ? 1 : Math.Clamp(qualities.Average(), 0.75, 1.25);
+        var outfield = team.ActivePlayers.Where(p => p.Id != team.GoalkeeperId).ToArray();
+        if (outfield.Length == 0) return 0.75;
+        return Math.Clamp(outfield.Select(PlayerScoringQuality).OrderDescending().Take(5).Average(), 0.75, 1.25);
     }
 
     private double PlayerScoringQuality(PlayerInput player)
@@ -88,23 +115,93 @@ public sealed class MatchSimulator
         return Math.Clamp(1 + (scoringSignal * ratingSignal - 1) * _parameters.MaximumPlayerQualityImpact, 0.75, 1.25);
     }
 
-    private double GoalkeeperQuality(TeamInput team)
+    private double GoalkeeperQuality(TeamState team)
     {
-        var keeper = team.Players.Single(p => IsGoalkeeper(p.Position));
-        var stats = keeper.Stats;
-        if (stats is null) return 1;
-        var minutes = PositiveOrZero(stats.Minutes);
-        var savesPer90 = Per90(stats.Saves, minutes, 2.8);
-        var shrunk = (savesPer90 * minutes + 2.8 * _parameters.ScoringRatePriorMinutes) / (minutes + _parameters.ScoringRatePriorMinutes);
-        return Math.Clamp(1 + (shrunk - 2.8) * 0.025, 0.85, 1.15);
+        var keeper = team.ActivePlayers.Single(p => p.Id == team.GoalkeeperId);
+        if (!IsGoalkeeper(keeper.Position)) return _parameters.EmergencyGoalkeeperFactor;
+        var minutes = PositiveOrZero(keeper.Stats?.Minutes);
+        var savesPer90 = Per90(keeper.Stats?.Saves, minutes, _parameters.LeagueSavesPer90);
+        var shrunk = (savesPer90 * minutes + _parameters.LeagueSavesPer90 * _parameters.ScoringRatePriorMinutes)
+            / (minutes + _parameters.ScoringRatePriorMinutes);
+        return Math.Clamp(1 + (shrunk - _parameters.LeagueSavesPer90) * _parameters.GoalkeeperSaveImpactPerSave, 0.85, 1.15);
     }
 
-    private PlayerInput SelectScorer(TeamInput team, SeededRandom random)
+    private double FoulProbability(TeamState defending)
     {
-        var players = team.Players.Where(p => !IsGoalkeeper(p.Position)).ToArray();
+        var players = defending.ActivePlayers.Where(p => p.Id != defending.GoalkeeperId).ToArray();
+        if (players.Length == 0) return 0;
+        var rates = players.Select(p =>
+        {
+            var minutes = PositiveOrZero(p.Stats?.Minutes);
+            var foulRate = Per90(p.Stats?.Fouls, minutes, _parameters.LeagueFoulsPer90);
+            var tackleRate = Per90(p.Stats?.Tackles, minutes, _parameters.LeagueTacklesPer90);
+            var prior = _parameters.ScoringRatePriorMinutes;
+            var foulShrunk = (foulRate * minutes + _parameters.LeagueFoulsPer90 * prior) / (minutes + prior);
+            var tackleShrunk = (tackleRate * minutes + _parameters.LeagueTacklesPer90 * prior) / (minutes + prior);
+            return Math.Clamp(1 + (foulShrunk - _parameters.LeagueFoulsPer90) * _parameters.FoulRateImpact
+                - (tackleShrunk - _parameters.LeagueTacklesPer90) * _parameters.FoulRateImpact * _parameters.TacklesReduceFoulRateFactor, 0.65, 1.35);
+        }).Average();
+        var playerCountFactor = players.Length / 10.0;
+        return Math.Clamp(_parameters.FoulProbabilityPerMinute * rates * playerCountFactor, 0, 0.8);
+    }
+
+    private PlayerInput SelectFouler(TeamState team, SeededRandom random)
+    {
+        var players = team.ActivePlayers.Where(p => p.Id != team.GoalkeeperId).ToArray();
+        var weights = players.Select(p =>
+        {
+            var minutes = PositiveOrZero(p.Stats?.Minutes);
+            var observed = Per90(p.Stats?.Fouls, minutes, _parameters.LeagueFoulsPer90);
+            var shrunk = (observed * minutes + _parameters.LeagueFoulsPer90 * _parameters.ScoringRatePriorMinutes)
+                / (minutes + _parameters.ScoringRatePriorMinutes);
+            return PositionFoulWeight(p.Position) * Math.Clamp(shrunk / Math.Max(_parameters.LeagueFoulsPer90, 0.01), 0.5, 1.8);
+        }).ToArray();
+        return SelectWeighted(players, weights, random);
+    }
+
+    private void ApplyCard(PlayerInput fouler, TeamState team, TeamSide side, int minute, SeededRandom random, List<MatchEvent> events)
+    {
+        var priorYellow = team.YellowCards.GetValueOrDefault(fouler.Id);
+        if (random.NextDouble() < _parameters.DirectRedProbabilityPerFoul)
+        {
+            events.Add(new MatchEvent(minute, side, MatchEventType.RedCard, fouler.Id));
+            Dismiss(fouler, team);
+            return;
+        }
+
+        var yellowProbability = priorYellow == 0 ? _parameters.DefaultYellowCardProbability : _parameters.SecondYellowCardProbability;
+        if (random.NextDouble() >= yellowProbability) return;
+        team.YellowCards[fouler.Id] = priorYellow + 1;
+        events.Add(new MatchEvent(minute, side, MatchEventType.YellowCard, fouler.Id));
+        if (priorYellow > 0)
+        {
+            events.Add(new MatchEvent(minute, side, MatchEventType.RedCard, fouler.Id));
+            Dismiss(fouler, team);
+        }
+    }
+
+    private static void Dismiss(PlayerInput player, TeamState team)
+    {
+        team.Active.Remove(player.Id);
+        if (team.GoalkeeperId != player.Id) return;
+        var replacement = team.ActivePlayers
+            .OrderBy(p => EmergencyKeeperPriority(p.Position))
+            .ThenBy(p => p.Id)
+            .First();
+        team.GoalkeeperId = replacement.Id;
+    }
+
+    private PlayerInput SelectScorer(TeamState team, SeededRandom random)
+    {
+        var players = team.ActivePlayers.Where(p => p.Id != team.GoalkeeperId).ToArray();
+        if (players.Length == 0) return team.ActivePlayers.Single(p => p.Id == team.GoalkeeperId);
         var weights = players.Select(p => PositionScoringWeight(p.Position) * PlayerScoringQuality(p)).ToArray();
-        var sum = weights.Sum();
-        var value = random.NextDouble() * sum;
+        return SelectWeighted(players, weights, random);
+    }
+
+    private static PlayerInput SelectWeighted(PlayerInput[] players, double[] weights, SeededRandom random)
+    {
+        var value = random.NextDouble() * weights.Sum();
         for (var i = 0; i < players.Length; i++)
         {
             value -= weights[i];
@@ -115,15 +212,21 @@ public sealed class MatchSimulator
 
     private static double PositionScoringWeight(string position) => position.ToUpperInvariant() switch
     {
-        "ST" or "CF" => 3.0,
-        "LW" or "RW" => 1.8,
-        "CAM" or "AM" => 1.4,
-        "LM" or "RM" => 1.0,
-        "CM" => 0.7,
-        "CDM" or "DM" => 0.4,
-        "LB" or "RB" or "LWB" or "RWB" => 0.35,
-        "CB" => 0.3,
-        _ => .3
+        "ST" or "CF" => 3.0, "LW" or "RW" => 1.8, "CAM" or "AM" => 1.4,
+        "LM" or "RM" => 1.0, "CM" => 0.7, "CDM" or "DM" => 0.4,
+        "LB" or "RB" or "LWB" or "RWB" => 0.35, "CB" => 0.3, _ => 0.3
+    };
+
+    private static double PositionFoulWeight(string position) => position.ToUpperInvariant() switch
+    {
+        "CB" or "CDM" or "DM" => 1.35, "LB" or "RB" or "LWB" or "RWB" => 1.2,
+        "CM" or "LM" or "RM" => 1.0, "ST" or "CF" or "LW" or "RW" => 0.65, _ => 0.4
+    };
+
+    private static int EmergencyKeeperPriority(string position) => position.ToUpperInvariant() switch
+    {
+        "CB" => 0, "CDM" or "DM" => 1, "LB" or "RB" or "LWB" or "RWB" => 2,
+        "CM" or "LM" or "RM" => 3, _ => 4
     };
 
     private static void Validate(MatchInput input)
@@ -147,4 +250,23 @@ public sealed class MatchSimulator
     private static double PositiveOrZero(double? value) => value is { } x && double.IsFinite(x) && x > 0 ? x : 0;
     private static double Per90(double? count, double minutes, double fallback) => count is { } value && double.IsFinite(value) && value >= 0 && minutes > 0 ? value * 90 / minutes : fallback;
     private static double NextCentered(SeededRandom random) => (random.NextDouble() + random.NextDouble() + random.NextDouble() - 1.5) * 2;
+
+    private sealed class TeamState
+    {
+        private readonly Dictionary<int, PlayerInput> _players;
+
+        public TeamState(TeamInput team)
+        {
+            Input = team;
+            _players = team.Players.ToDictionary(p => p.Id);
+            Active = team.Players.Select(p => p.Id).ToHashSet();
+            GoalkeeperId = team.Players.Single(p => IsGoalkeeper(p.Position)).Id;
+        }
+
+        public TeamInput Input { get; }
+        public HashSet<int> Active { get; }
+        public Dictionary<int, int> YellowCards { get; } = new();
+        public int GoalkeeperId { get; set; }
+        public IEnumerable<PlayerInput> ActivePlayers => Active.Select(id => _players[id]);
+    }
 }
