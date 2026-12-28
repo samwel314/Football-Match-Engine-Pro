@@ -12,6 +12,8 @@ public sealed class MatchSimulator
         Validate(input);
 
         var random = new SeededRandom(input.Seed);
+        // A separate stream, so story events never change who wins
+        var story = new SeededRandom(input.Seed ^ 0x5EED5708);
         var home = new TeamState(input.Home, TeamSide.Home);
         var away = new TeamState(input.Away, TeamSide.Away);
         var homePossession = 0;
@@ -54,7 +56,11 @@ public sealed class MatchSimulator
             {
                 var scorer = SelectScorer(attacking, minute, random);
                 if (homeHasBall) homeGoals++; else awayGoals++;
-                events.Add(new MatchEvent(minute, attacking.Side, MatchEventType.Goal, scorer.Id));
+                events.Add(new MatchEvent(minute, attacking.Side, MatchEventType.Goal, scorer.Id, SelectAssist(attacking, scorer, story)));
+            }
+            else
+            {
+                AddShot(attacking, minute, probability / _parameters.GoalProbabilityPerPossessionMinute, story, events);
             }
 
             if (random.NextDouble() < FoulProbability(defending))
@@ -123,6 +129,46 @@ public sealed class MatchSimulator
             events.Add(new MatchEvent(minute, team.Side, MatchEventType.Substitution, OutId: sub.OutId, InId: sub.InId));
         }
     }
+
+    // ---------- Shots, corners, assists ----------
+
+    private void AddShot(TeamState team, int minute, double strength, SeededRandom random, List<MatchEvent> events)
+    {
+        var saved = _parameters.ShotSavedPerPossessionMinute * strength;
+        var missed = _parameters.ShotMissedPerPossessionMinute * strength;
+        var roll = random.NextDouble();
+        if (roll >= saved + missed || team.Outfield.Length == 0) return;
+
+        var isSaved = roll < saved;
+        var shooter = SelectScorer(team, minute, random);
+        events.Add(new MatchEvent(minute, team.Side, isSaved ? MatchEventType.ShotSaved : MatchEventType.ShotMissed, shooter.Id));
+
+        var cornerChance = isSaved ? _parameters.CornerAfterSaveProbability : _parameters.CornerAfterMissProbability;
+        if (random.NextDouble() < cornerChance)
+            events.Add(new MatchEvent(minute, team.Side, MatchEventType.Corner, SelectCreator(team.Outfield, random).Id));
+    }
+
+    private int? SelectAssist(TeamState team, Participant scorer, SeededRandom random)
+    {
+        var others = team.Outfield.Where(p => p.Id != scorer.Id).ToArray();
+        if (others.Length == 0 || random.NextDouble() >= _parameters.AssistProbability) return null;
+        return SelectCreator(others, random).Id;
+    }
+
+    private static Participant SelectCreator(Participant[] players, SeededRandom random) =>
+        SelectWeighted(players, players.Select(p => CreativityWeight(p.Position)).ToArray(), random);
+
+    private static double CreativityWeight(string position) => position.ToUpperInvariant() switch
+    {
+        "CAM" or "AM" => 2.2,
+        "LW" or "RW" => 2.0,
+        "LM" or "RM" => 1.6,
+        "CM" => 1.3,
+        "LB" or "RB" or "LWB" or "RWB" => 0.9,
+        "ST" or "CF" => 0.8,
+        "CDM" or "DM" => 0.6,
+        _ => 0.25
+    };
 
     // ---------- Tactics ----------
 

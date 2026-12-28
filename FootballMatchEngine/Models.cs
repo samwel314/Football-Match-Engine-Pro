@@ -2,7 +2,7 @@ namespace FootballMatchEngine;
 
 public enum TeamSide { Home, Away }
 public enum MatchResultKind { HomeWin, Draw, AwayWin }
-public enum MatchEventType { Goal, PenaltyGoal, PenaltyMissed, Foul, YellowCard, RedCard, Substitution }
+public enum MatchEventType { Goal, PenaltyGoal, PenaltyMissed, Foul, YellowCard, RedCard, Substitution, ShotSaved, ShotMissed, Corner }
 public enum Mentality { Defensive, Balanced, Attacking }
 public enum Pressing { Low, Medium, High }
 public enum PassingStyle { Short, Mixed, Long }

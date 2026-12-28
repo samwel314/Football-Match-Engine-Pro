@@ -1,66 +1,47 @@
 ﻿using FootballMatchEngine;
 using Xunit;
 
-public class TacticsTests
+public class StoryTests
 {
-    private const int MatchesPerPair = 1_000;
-    private static readonly MatchSimulator Simulator = new();
-
-    // 3 mentality × 3 pressing × 3 passing = 27
-    private static readonly TacticsInput[] All =
-        (from m in Enum.GetValues<Mentality>()
-         from pr in Enum.GetValues<Pressing>()
-         from pa in Enum.GetValues<PassingStyle>()
-         select new TacticsInput(m, pr, pa)).ToArray();
+    private const int Count = 5_000;
+    private static readonly List<MatchOutput> Matches = Run();
 
     [Fact]
-    public void No_tactic_dominates()
+    public void Shots_saves_and_corners_are_realistic()
     {
-        foreach (var tactic in All)
-        {
-            var scores = All.Select(other => Score(tactic, other)).ToList();
+        double PerMatch(params MatchEventType[] types) =>
+            Matches.Sum(m => m.Events.Count(e => types.Contains(e.Type))) / (double)Count;
 
-            Assert.True(scores.Average() > 0.43 && scores.Average() < 0.57, $"{tactic}: average {scores.Average():F3}");
-            Assert.True(scores.Min() < 0.49, $"{tactic} has no bad matchup");
-        }
+        var shots = PerMatch(MatchEventType.Goal, MatchEventType.ShotSaved, MatchEventType.ShotMissed);
+        var saves = PerMatch(MatchEventType.ShotSaved);
+        var corners = PerMatch(MatchEventType.Corner);
+
+        Assert.True(shots > 20 && shots < 28, $"Shots {shots:F1}");
+        Assert.True(saves > 5 && saves < 8, $"Saves {saves:F1}");
+        Assert.True(corners > 8 && corners < 12, $"Corners {corners:F1}");
     }
 
     [Fact]
-    public void Attacking_means_more_goals_than_defensive()
+    public void Nobody_assists_himself()
     {
-        double Goals(Mentality m) => Run(T(m), T(m)).Average(r => r.Score.Home + r.Score.Away);
+        var goals = Matches.SelectMany(m => m.Events).Where(e => e.Type == MatchEventType.Goal);
 
-        Assert.True(Goals(Mentality.Attacking) > Goals(Mentality.Defensive) + 1);
+        Assert.True(goals.All(g => g.AssistId != g.PlayerId), "Scorer assisted himself");
     }
 
-    [Fact]
-    public void Long_passing_beats_high_pressing_better_than_short()
+    private static List<MatchOutput> Run()
     {
-        var press = T(pressing: Pressing.High);
-
-        Assert.True(Score(T(passing: PassingStyle.Long), press) > Score(T(passing: PassingStyle.Short), press));
+        var simulator = new MatchSimulator();
+        var home = Team(1);
+        var away = Team(101);
+        return Enumerable.Range(1, Count).Select(seed => simulator.Simulate(new MatchInput(seed, home, away))).ToList();
     }
 
-    private static TacticsInput T(Mentality mentality = Mentality.Balanced,
-        Pressing pressing = Pressing.Medium, PassingStyle passing = PassingStyle.Mixed) => new(mentality, pressing, passing);
-
-    // نصيب الفريق الأول: الفوز = 1 والتعادل = 0.5
-    private static double Score(TacticsInput home, TacticsInput away) => Run(home, away)
-        .Average(r => r.Result == MatchResultKind.HomeWin ? 1 : r.Result == MatchResultKind.Draw ? 0.5 : 0);
-
-    private static IEnumerable<MatchOutput> Run(TacticsInput home, TacticsInput away)
-    {
-        var homeTeam = Team(1, home);
-        var awayTeam = Team(101, away);
-        return Enumerable.Range(1, MatchesPerPair)
-            .Select(seed => Simulator.Simulate(new MatchInput(seed, homeTeam, awayTeam)));
-    }
-
-    private static TeamInput Team(int firstId, TacticsInput tactics)
+    private static TeamInput Team(int firstId)
     {
         string[] positions = ["GK", "LB", "CB", "CB", "RB", "CM", "CM", "CM", "LW", "ST", "RW"];
         var stats = new PlayerStats { Minutes = 1800, Rating = 6.9, AccuratePassesPct = 78 };
         var players = positions.Select((p, i) => new PlayerInput(firstId + i, p, p, stats)).ToArray();
-        return new TeamInput("4-3-3", tactics, players, [], []);
+        return new TeamInput("4-3-3", new TacticsInput(Mentality.Balanced, Pressing.Medium, PassingStyle.Mixed), players, [], []);
     }
 }

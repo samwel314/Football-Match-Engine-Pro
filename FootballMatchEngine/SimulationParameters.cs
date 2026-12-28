@@ -3,7 +3,7 @@ namespace FootballMatchEngine;
 /// <summary>All tunable simulation values live here.</summary>
 public sealed record SimulationParameters
 {
-    public string EngineVersion { get; init; } = "1.4.0";
+    public string EngineVersion { get; init; } = "1.5.0";
     public int MatchMinutes { get; init; } = 90;
     public int MaxSubstitutions { get; init; } = 5;
     public double HomeAdvantage { get; init; } = 0;
@@ -44,6 +44,13 @@ public sealed record SimulationParameters
     public double DirectRedProbabilityPerFoul { get; init; } = 0.001;
     public double PenaltyProbabilityPerFoul { get; init; } = 0.012;
     public double PenaltyConversionProbability { get; init; } = 0.76;
+
+    // Story events: they never change the score
+    public double ShotSavedPerPossessionMinute { get; init; } = 0.07;
+    public double ShotMissedPerPossessionMinute { get; init; } = 0.165;
+    public double CornerAfterSaveProbability { get; init; } = 0.6;
+    public double CornerAfterMissProbability { get; init; } = 0.4;
+    public double AssistProbability { get; init; } = 0.75;
 
     // Tactics (Balanced / Medium / Mixed are neutral)
     public double AttackingChanceMultiplier { get; init; } = 1.18;

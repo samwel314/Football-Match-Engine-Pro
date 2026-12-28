@@ -30,6 +30,14 @@ void Run(string title, TacticsInput homeTactics, TacticsInput awayTactics)
     Console.WriteLine($"Win {Percent(MatchResultKind.HomeWin):F1}% | Draw {Percent(MatchResultKind.Draw):F1}% | Loss {Percent(MatchResultKind.AwayWin):F1}%");
     Console.WriteLine($"Goals {results.Average(r => r.Score.Home):F2} - {results.Average(r => r.Score.Away):F2} | Possession {results.Average(r => r.Possession.Home):F1}%");
     Console.WriteLine($"Fouls {PerMatch(MatchEventType.Foul):F1} | Yellow {PerMatch(MatchEventType.YellowCard):F2}");
+
+    var story = simulator.Simulate(new MatchInput(7, home, away));
+    Console.WriteLine($"\n=== Story: {story.Score.Home} - {story.Score.Away} ===");
+    foreach (var e in story.Events.Where(e => e.Type != MatchEventType.Foul))
+    {
+        var assist = e.AssistId is { } id ? $" (assist {id})" : "";
+        Console.WriteLine($"{e.Minute,2}' {e.Team,-4} {e.Type,-13} player {e.PlayerId}{assist}");
+    }
 }
 
 static TeamInput CreateTeam(int firstId, TacticsInput tactics)
@@ -38,5 +46,5 @@ static TeamInput CreateTeam(int firstId, TacticsInput tactics)
     var stats = new PlayerStats { Minutes = 1800, Rating = 6.9, AccuratePassesPct = 78 };
     var players = positions.Select((p, i) => new PlayerInput(firstId + i, p, p, stats)).ToList();
 
-    return new TeamInput("4-3-3", tactics, players, [], []);
+    return new TeamInput("4-5-1", tactics, players, [], []);
 }
