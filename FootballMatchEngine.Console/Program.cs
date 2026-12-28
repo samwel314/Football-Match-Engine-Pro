@@ -1,104 +1,67 @@
-﻿using System.Text.Json;
-using FootballMatchEngine;
+﻿using FootballMatchEngine;
 
-internal static class Program
+var simulator = new MatchSimulator();
+
+// صاحب الأرض: 3 تبديلات. الضيف: من غير.
+var home = CreateTeam(1, [new(60, 11, 12), new(70, 10, 13), new(80, 6, 14)]);
+var away = CreateTeam(101, []);
+
+// 1) ماتش واحد بالتفاصيل (غيّر الـ seed وشوف ماتش تاني)
+var match = simulator.Simulate(new MatchInput(12345, home, away));
+Console.WriteLine($"{match.Score.Home} - {match.Score.Away} | Possession {match.Possession.Home}% - {match.Possession.Away}%");
+
+foreach (var e in match.Events.Where(e => e.Type != MatchEventType.Foul))
 {
-    private const int Matches = 10_000;
+    var details = e.Type == MatchEventType.Substitution
+        ? $"in {e.InId}, out {e.OutId}"
+        : $"player {e.PlayerId}";
+    Console.WriteLine($"{e.Minute,2}' {e.Team,-4} {e.Type,-13} {details}");
+}
 
-    private static void Main()
+foreach (var s in match.SkippedSubstitutions)
+    Console.WriteLine($"{s.Minute}' skipped {s.InId}: {s.Reason}");
+
+// 2) هل التبديلات بتفرق؟
+Run("From bench: 3 subs", home);
+Run("No subs", home with { Substitutions = [] });
+
+void Run(string title, TeamInput team)
+{
+    const int n = 20_000;
+    var results = Enumerable.Range(1, n)
+        .Select(seed => simulator.Simulate(new MatchInput(seed, team, away)))
+        .ToList();
+
+    double Percent(MatchResultKind kind) => results.Count(r => r.Result == kind) * 100.0 / n;
+
+    Console.WriteLine($"\n{title}: Win {Percent(MatchResultKind.HomeWin):F1}% | Draw {Percent(MatchResultKind.Draw):F1}% | Loss {Percent(MatchResultKind.AwayWin):F1}%");
+    Console.WriteLine($"Goals for {results.Average(r => r.Score.Home):F2}, against {results.Average(r => r.Score.Away):F2}");
+}
+
+static TeamInput CreateTeam(int firstId, SubstitutionInput[] subs)
+{
+    string[] positions = ["GK", "LB", "CB", "CB", "RB", "CM", "CM", "CM", "LW", "ST", "RW"];
+
+    PlayerStats Stats(string position) => new()
     {
-        var attacking = CreateTeam(1, "4-3-3", Mentality.Attacking, Pressing.High, PassingStyle.Short);
-        var defensive = CreateTeam(21, "5-4-1", Mentality.Defensive, Pressing.Low, PassingStyle.Long);
-        Run("Attacking 4-3-3 vs Defensive 5-4-1", attacking, defensive);
+        Minutes = 1800,
+        Rating = 6.9,
+        AccuratePassesPct = 78,
+        Goals = position == "GK" ? 0 : position == "ST" ? 10 : 2,
+        ShotsTotal = position == "GK" ? 0 : position == "ST" ? 55 : 25
+    };
 
-        // نفس الخطة، والفرق في مستوى اللاعبين بس
-        var strong = CreateTeam(1, "4-3-3", Mentality.Attacking, Pressing.High, PassingStyle.Short, strong: true);
-        var weak = CreateTeam(21, "4-3-3", Mentality.Attacking, Pressing.High, PassingStyle.Short);
-        Run("Strong vs Weak", strong, weak);
-    }
+    var players = positions
+        .Select((p, i) => new PlayerInput(firstId + i, p, p, Stats(p)))
+        .ToList();
 
-    private static void Run(string title, TeamInput home, TeamInput away)
-    {
-        var simulator = new MatchSimulator();
-        var positions = home.Players.Concat(away.Players)
-            .ToDictionary(p => p.Id, p => p.Position);
+    // الدكة: 12 جناح، 13 مهاجم، 14 وسط
+    string[] benchPositions = ["RW", "ST", "CM"];
+    var bench = benchPositions
+        .Select((p, i) => new BenchPlayerInput(firstId + 11 + i, p, Stats(p)))
+        .ToList();
 
-        int homeWins = 0, awayWins = 0, draws = 0, totalGoals = 0;
-        double possession = 0;
-        var scorers = new Dictionary<string, int>();
-        var eventCounts = new Dictionary<string, int>();
-
-        for (var seed = 1; seed <= Matches; seed++)
-        {
-            var r = simulator.Simulate(new MatchInput(seed, home, away));
-
-            if (r.Score.Home > r.Score.Away) homeWins++;
-            else if (r.Score.Home < r.Score.Away) awayWins++;
-            else draws++;
-
-            totalGoals += r.Score.Home + r.Score.Away;
-            possession += r.Possession.Home;
-
-            foreach (var e in r.Events)
-            {
-                var type = e.Type.ToString();
-                eventCounts[type] = eventCounts.GetValueOrDefault(type) + 1;
-
-                if (type is "Goal" or "PenaltyGoal")
-                {
-                    var position = positions[Convert.ToInt32(e.PlayerId)];
-                    scorers[position] = scorers.GetValueOrDefault(position) + 1;
-                }
-            }
-        }
-
-        var first = simulator.Simulate(new MatchInput(12345, home, away));
-        var second = simulator.Simulate(new MatchInput(12345, home, away));
-        var deterministic = JsonSerializer.Serialize(first) == JsonSerializer.Serialize(second);
-
-        Console.WriteLine($"\n=== {title} ===");
-        Console.WriteLine($"Home {homeWins * 100.0 / Matches:F1}% | Draw {draws * 100.0 / Matches:F1}% | Away {awayWins * 100.0 / Matches:F1}%");
-        Console.WriteLine($"Avg goals: {(double)totalGoals / Matches:F2} | Home possession: {possession / Matches:F1}%");
-        Console.WriteLine($"Deterministic: {deterministic}");
-
-        Console.WriteLine("Events per match:");
-        foreach (var (type, count) in eventCounts)
-            Console.WriteLine($"  {type}: {(double)count / Matches:F2}");
-
-        Console.WriteLine("Goals by position:");
-        foreach (var (position, count) in scorers.OrderByDescending(x => x.Value))
-            Console.WriteLine($"  {position}: {count * 100.0 / totalGoals:F1}%");
-    }
-
-    private static TeamInput CreateTeam(
-        int firstId, string formation, Mentality mentality,
-        Pressing pressing, PassingStyle passing, bool strong = false)
-    {
-        string[] positions = formation == "5-4-1"
-            ? ["GK", "LWB", "CB", "CB", "CB", "RWB", "LM", "CM", "CM", "RM", "ST"]
-            : ["GK", "LB", "CB", "CB", "RB", "CM", "CM", "CM", "LW", "ST", "RW"];
-
-        var players = positions
-            .Select((position, index) => new PlayerInput(
-                Id: firstId + index,
-                Position: position,
-                NaturalPosition: position,
-                Stats: new PlayerStats
-                {
-                    Minutes = 1800,
-                    Rating = strong ? 7.6 : 6.9,
-                    Goals = position == "GK" ? 0 : position == "ST" ? (strong ? 18 : 10) : 2,
-                    ShotsTotal = position == "GK" ? 0 : position == "ST" ? (strong ? 80 : 55) : 25,
-                    Saves = position == "GK" ? (strong ? 80 : 60) : null,
-                    AccuratePassesPct = strong ? 86 : 76
-                }))
-            .ToArray();
-
-        return new TeamInput(
-            Formation: formation,
-            Tactics: new TacticsInput(mentality, pressing, passing),
-            Players: players,
-            Bench: Array.Empty<BenchPlayerInput>(),
-            Substitutions: Array.Empty<SubstitutionInput>());
-    }
+    return new TeamInput("4-3-3",
+        new TacticsInput(Mentality.Balanced, Pressing.Medium, PassingStyle.Mixed),
+        players, bench, subs);
 }

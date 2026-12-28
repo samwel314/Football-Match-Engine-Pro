@@ -34,4 +34,9 @@ public sealed record MatchInput(long Seed, TeamInput Home, TeamInput Away);
 public sealed record MatchEvent(int Minute, TeamSide Team, MatchEventType Type, int? PlayerId = null, int? AssistId = null, int? OutId = null, int? InId = null);
 public sealed record MatchScore(int Home, int Away);
 public sealed record Possession(int Home, int Away);
-public sealed record MatchOutput(string EngineVersion, MatchResultKind Result, MatchScore Score, Possession Possession, IReadOnlyList<MatchEvent> Events);
+public sealed record SkippedSubstitution(int Minute, TeamSide Team, int OutId, int InId, string Reason);
+public sealed record MatchOutput(string EngineVersion, MatchResultKind Result, MatchScore Score, Possession Possession, IReadOnlyList<MatchEvent> Events)
+{
+    /// <summary>Requested substitutions that could not happen during the match.</summary>
+    public IReadOnlyList<SkippedSubstitution> SkippedSubstitutions { get; init; } = [];
+}
