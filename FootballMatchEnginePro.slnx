@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="FootballMatchEngine.Console/FootballMatchEngine.Console.csproj" />
+  <Project Path="FootballMatchEngine/FootballMatchEngine.csproj" />
+</Solution>

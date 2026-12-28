@@ -1,0 +1,37 @@
+namespace FootballMatchEngine;
+
+public enum TeamSide { Home, Away }
+public enum MatchResultKind { HomeWin, Draw, AwayWin }
+public enum MatchEventType { Goal, PenaltyGoal, PenaltyMissed, Foul, YellowCard, RedCard, Substitution }
+public enum Mentality { Defensive, Balanced, Attacking }
+public enum Pressing { Low, Medium, High }
+public enum PassingStyle { Short, Mixed, Long }
+
+public sealed record PlayerStats
+{
+    public double? Minutes { get; init; }
+    public double? Rating { get; init; }
+    public double? Goals { get; init; }
+    public double? ShotsTotal { get; init; }
+    public double? Tackles { get; init; }
+    public double? Fouls { get; init; }
+    public double? Saves { get; init; }
+    public double? AccuratePassesPct { get; init; }
+}
+
+public sealed record PlayerInput(int Id, string Position, string NaturalPosition, PlayerStats? Stats = null);
+public sealed record BenchPlayerInput(int Id, string NaturalPosition, PlayerStats? Stats = null);
+public sealed record SubstitutionInput(int Minute, int OutId, int InId);
+public sealed record TacticsInput(Mentality Mentality, Pressing Pressing, PassingStyle Passing);
+public sealed record TeamInput(
+    string Formation,
+    TacticsInput Tactics,
+    IReadOnlyList<PlayerInput> Players,
+    IReadOnlyList<BenchPlayerInput> Bench,
+    IReadOnlyList<SubstitutionInput> Substitutions);
+public sealed record MatchInput(long Seed, TeamInput Home, TeamInput Away);
+
+public sealed record MatchEvent(int Minute, TeamSide Team, MatchEventType Type, int? PlayerId = null, int? AssistId = null, int? OutId = null, int? InId = null);
+public sealed record MatchScore(int Home, int Away);
+public sealed record Possession(int Home, int Away);
+public sealed record MatchOutput(string EngineVersion, MatchResultKind Result, MatchScore Score, Possession Possession, IReadOnlyList<MatchEvent> Events);
