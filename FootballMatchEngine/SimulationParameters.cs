@@ -3,7 +3,7 @@ namespace FootballMatchEngine;
 /// <summary>All tunable simulation values live here.</summary>
 public sealed record SimulationParameters
 {
-    public string EngineVersion { get; init; } = "1.5.0";
+    public string EngineVersion { get; init; } = "1.6.0";
     public int MatchMinutes { get; init; } = 90;
     public int MaxSubstitutions { get; init; } = 5;
     public double HomeAdvantage { get; init; } = 0;

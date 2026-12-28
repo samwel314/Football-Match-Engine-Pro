@@ -22,16 +22,20 @@ public sealed class MatchSimulator
         var events = new List<MatchEvent>();
         var skipped = new List<SkippedSubstitution>();
 
+        var homeStart = Strength(home, 0);
+        var awayStart = Strength(away, 0);
+
         for (var minute = 1; minute <= _parameters.MatchMinutes; minute++)
         {
             ApplySubstitutions(home, minute, events, skipped);
             ApplySubstitutions(away, minute, events, skipped);
 
             // Recalculated every minute: who is on the pitch, and how tired they are
-            var homeRating = TeamRating(home, minute);
-            var awayRating = TeamRating(away, minute);
+            var homeLines = Strength(home, minute);
+            var awayLines = Strength(away, minute);
 
-            var control = (homeRating - awayRating) * _parameters.PossessionPerRatingPoint
+            // Midfield decides who has the ball
+            var control = (homeLines.Midfield - awayLines.Midfield) * _parameters.PossessionPerRatingPoint
                 + (TeamPassing(home) - TeamPassing(away)) * _parameters.PossessionPerPassPoint
                 + (home.OnPitch.Count - away.OnPitch.Count) * _parameters.PossessionPerPlayerAdvantage
                 + TacticalControl(home, away) - TacticalControl(away, home)
@@ -43,7 +47,8 @@ public sealed class MatchSimulator
 
             var attacking = homeHasBall ? home : away;
             var defending = homeHasBall ? away : home;
-            var ratingGap = homeHasBall ? homeRating - awayRating : awayRating - homeRating;
+            // Attack against the opponent's defence decides the quality of chances
+            var ratingGap = homeHasBall ? homeLines.Attack - awayLines.Defence : awayLines.Attack - homeLines.Defence;
             var playerGap = attacking.OnPitch.Count - defending.OnPitch.Count;
             var probability = Math.Clamp(_parameters.GoalProbabilityPerPossessionMinute
                     * Math.Exp(ratingGap * _parameters.ChanceImpactPerRatingPoint)
@@ -85,7 +90,9 @@ public sealed class MatchSimulator
         var result = homeGoals > awayGoals ? MatchResultKind.HomeWin : homeGoals < awayGoals ? MatchResultKind.AwayWin : MatchResultKind.Draw;
         return new MatchOutput(_parameters.EngineVersion, result, new MatchScore(homeGoals, awayGoals), new Possession(homePercent, 100 - homePercent), events)
         {
-            SkippedSubstitutions = skipped
+            SkippedSubstitutions = skipped,
+            HomeStrength = homeStart,
+            AwayStrength = awayStart
         };
     }
 
@@ -261,8 +268,36 @@ public sealed class MatchSimulator
         return Shrink(stats, observed, league);
     }
 
-    private double TeamRating(TeamState team, int minute) => team.OnPitch.Average(p =>
-        Shrink(p.Stats, p.Stats?.Rating, _parameters.LeagueRating) - Fatigue(team, p, minute) - PositionPenalty(p));
+    private TeamStrength Strength(TeamState team, int minute)
+    {
+        double attack = 0, midfield = 0, defence = 0, attackWeight = 0, midfieldWeight = 0, defenceWeight = 0;
+        foreach (var p in team.OnPitch)
+        {
+            var rating = Shrink(p.Stats, p.Stats?.Rating, _parameters.LeagueRating) - Fatigue(team, p, minute) - PositionPenalty(p);
+            var w = LineWeights(p.Position);
+            attack += rating * w.Attack; attackWeight += w.Attack;
+            midfield += rating * w.Midfield; midfieldWeight += w.Midfield;
+            defence += rating * w.Defence; defenceWeight += w.Defence;
+        }
+
+        double Line(double sum, double weight) => weight > 0 ? sum / weight : _parameters.LeagueRating;
+        return new TeamStrength(Line(attack, attackWeight), Line(midfield, midfieldWeight), Line(defence, defenceWeight));
+    }
+
+    // How much each position contributes to each line
+    private static (double Attack, double Midfield, double Defence) LineWeights(string position) => position.ToUpperInvariant() switch
+    {
+        "GK" => (0, 0, 0.8),
+        "CB" => (0.05, 0.2, 1),
+        "LB" or "RB" => (0.25, 0.4, 0.8),
+        "LWB" or "RWB" => (0.4, 0.5, 0.7),
+        "CDM" or "DM" => (0.15, 0.8, 0.8),
+        "CM" => (0.35, 1, 0.45),
+        "LM" or "RM" => (0.5, 0.8, 0.35),
+        "CAM" or "AM" => (0.7, 0.8, 0.15),
+        "LW" or "RW" => (0.9, 0.35, 0.1),
+        _ => (1, 0.2, 0.05)
+    };
 
     private double TeamPassing(TeamState team) => team.OnPitch.Average(p =>
         Shrink(p.Stats, p.Stats?.AccuratePassesPct, _parameters.LeaguePassAccuracy));

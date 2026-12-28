@@ -32,6 +32,8 @@ void Run(string title, TacticsInput homeTactics, TacticsInput awayTactics)
     Console.WriteLine($"Fouls {PerMatch(MatchEventType.Foul):F1} | Yellow {PerMatch(MatchEventType.YellowCard):F2}");
 
     var story = simulator.Simulate(new MatchInput(7, home, away));
+    Console.WriteLine($"Home: {story.HomeStrength}");
+    Console.WriteLine($"Away: {story.AwayStrength}");
     Console.WriteLine($"\n=== Story: {story.Score.Home} - {story.Score.Away} ===");
     foreach (var e in story.Events.Where(e => e.Type != MatchEventType.Foul))
     {
