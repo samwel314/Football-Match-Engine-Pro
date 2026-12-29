@@ -11,4 +11,10 @@
     <ProjectReference Include="..\FootballMatchEngine\FootballMatchEngine.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="fixtures.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>
