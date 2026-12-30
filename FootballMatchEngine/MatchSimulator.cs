@@ -114,7 +114,7 @@ public sealed class MatchSimulator
         {
             SkippedSubstitutions = skipped,
             HomeStrength = homeStart,
-            Players = [.. Reports(home, events, homeGoals - awayGoals), .. Reports(away, events, awayGoals - homeGoals)],
+            Players = [.. Reports(home, events, homeGoals - awayGoals, lastMinute), .. Reports(away, events, awayGoals - homeGoals, lastMinute)],
             HomeShape = Shape(input.Home),
             AwayShape = Shape(input.Away),
             AddedMinutes = added,
@@ -151,6 +151,7 @@ public sealed class MatchSimulator
     private static void Replace(TeamState team, int index, int inId, int minute, List<MatchEvent> events)
     {
         var leaving = team.OnPitch[index];
+        team.CloseAppearance(leaving, minute);
         var bench = team.Input.Bench.Single(p => p.Id == inId);
         // The new player takes the same position on the pitch
         var entering = new Participant(bench.Id, leaving.Position, bench.NaturalPosition, bench.Stats, minute);
@@ -271,6 +272,7 @@ public sealed class MatchSimulator
             return;
         }
 
+        team.CloseAppearance(injured, minute);
         team.OnPitch.Remove(injured);
         if (team.GoalkeeperId != injured.Id) return;
         var keeper = team.OnPitch.OrderBy(p => EmergencyKeeperPriority(p.Position)).ThenBy(p => p.Id).First();
@@ -278,7 +280,7 @@ public sealed class MatchSimulator
         team.GoalkeeperId = keeper.Id;
     }
 
-    private IEnumerable<PlayerReport> Reports(TeamState team, List<MatchEvent> events, int goalDifference)
+    private IEnumerable<PlayerReport> Reports(TeamState team, List<MatchEvent> events, int goalDifference, int lastMinute)
     {
         var played = team.Input.Players.Select(p => (p.Id, p.Stats, Position: p.Position))
             .Concat(team.Input.Bench.Where(p => team.Used.Contains(p.Id)).Select(p => (p.Id, p.Stats, Position: p.NaturalPosition)));
@@ -287,7 +289,9 @@ public sealed class MatchSimulator
 
         foreach (var (id, stats, position) in played)
         {
-            var rating = 6.4 + Math.Sign(goalDifference) * 0.3 + team.Form.GetValueOrDefault(id)
+            var minutesPlayed = team.MinutesPlayed(id, lastMinute);
+            var exposure = Math.Clamp(minutesPlayed / (double)lastMinute, 0, 1);
+            var rating = 6.4 + Math.Sign(goalDifference) * 0.3 * exposure + team.Form.GetValueOrDefault(id) * exposure
                 + (BaseRating(stats) - _parameters.LeagueRating) * 0.5;
             foreach (var e in events)
             {
@@ -307,12 +311,14 @@ public sealed class MatchSimulator
             }
 
             var group = PositionGroup(position);
-            if (group == "GK") rating += saves * 0.25 - conceded * 0.4;
-            else if (group == "DEF") rating += conceded == 0 ? 0.6 : -conceded * 0.25;
+            if (group == "GK") rating += (saves * 0.25 - conceded * 0.4) * exposure;
+            else if (group == "DEF") rating += (conceded == 0 ? 0.6 : -conceded * 0.25) * exposure;
 
             var ability = stats?.Ability ?? 70 + (BaseRating(stats) - _parameters.LeagueRating) * 20;
-            yield return new PlayerReport(id, team.Side, Math.Round(ability), Math.Round(team.Form.GetValueOrDefault(id) * 20, 1),
-                Math.Round(Math.Clamp(rating, 3, 10), 1));
+            double? matchRating = minutesPlayed < _parameters.MinimumRatedMinutes
+                ? null
+                : Math.Round(Math.Clamp(rating, 3, 10), 1);
+            yield return new PlayerReport(id, team.Side, Math.Round(ability), Math.Round(team.Form.GetValueOrDefault(id) * 20, 1), minutesPlayed, matchRating);
         }
     }
 
@@ -531,7 +537,7 @@ public sealed class MatchSimulator
         if (random.NextDouble() < _parameters.DirectRedProbabilityPerFoul)
         {
             events.Add(new MatchEvent(minute, team.Side, MatchEventType.RedCard, fouler.Id));
-            Dismiss(fouler, team);
+            Dismiss(fouler, team, minute);
             return;
         }
 
@@ -544,12 +550,13 @@ public sealed class MatchSimulator
         if (booked)
         {
             events.Add(new MatchEvent(minute, team.Side, MatchEventType.RedCard, fouler.Id));
-            Dismiss(fouler, team);
+            Dismiss(fouler, team, minute);
         }
     }
 
-    private static void Dismiss(Participant player, TeamState team)
+    private static void Dismiss(Participant player, TeamState team, int minute)
     {
+        team.CloseAppearance(player, minute);
         team.OnPitch.Remove(player);
         team.SentOff.Add(player.Id);
         if (team.GoalkeeperId != player.Id) return;
@@ -671,9 +678,20 @@ public sealed class MatchSimulator
         public HashSet<int> Used { get; } = [];
         public int SubsUsed { get; set; }
         public Dictionary<int, double> Form { get; } = new();
+        public Dictionary<int, int> CompletedMinutes { get; } = new();
         public HashSet<int> Booked { get; } = [];
         public HashSet<int> SentOff { get; } = [];
         public int GoalkeeperId { get; set; } = input.Players.Single(p => IsGoalkeeper(p.Position)).Id;
         public Participant[] Outfield => OnPitch.Where(p => p.Id != GoalkeeperId).ToArray();
+
+        public void CloseAppearance(Participant player, int minute) =>
+            CompletedMinutes[player.Id] = Math.Max(0, minute - player.EnteredMinute);
+
+        public int MinutesPlayed(int playerId, int lastMinute)
+        {
+            if (CompletedMinutes.TryGetValue(playerId, out var minutes)) return minutes;
+            var participant = OnPitch.FirstOrDefault(p => p.Id == playerId);
+            return participant is null ? 0 : Math.Max(0, lastMinute - participant.EnteredMinute);
+        }
     }
 }

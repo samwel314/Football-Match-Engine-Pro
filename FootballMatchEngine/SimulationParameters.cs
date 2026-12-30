@@ -54,6 +54,7 @@ public sealed record SimulationParameters
 
     public double RatingSpread { get; init; } = 1.0;
     public double FormRange { get; init; } = 0.25;
+    public int MinimumRatedMinutes { get; init; } = 10;
     public int MinAddedMinutes { get; init; } = 2;
     public int MaxAddedMinutes { get; init; } = 6;
     public int LatePhaseMinute { get; init; } = 70;

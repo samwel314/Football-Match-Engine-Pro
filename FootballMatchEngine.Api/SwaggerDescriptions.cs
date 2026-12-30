@@ -60,7 +60,8 @@ public static class SwaggerDescriptions
         ["playerId"] = "اللاعب صاحب الحدث",
         ["assistId"] = "صانع الهدف",
         ["form"] = "حالة اللاعب في الماتش ده، حوالي من -5 لـ +5",
-        ["matchRating"] = "تقييم أدائه من 3 لـ 10",
+        ["minutesPlayed"] = "عدد الدقايق اللي لعبها اللاعب في الماتش",
+        ["matchRating"] = "تقييم أدائه من 3 لـ 10، أو null لو لعب أقل من الحد الأدنى",
         ["homeStrength"] = "قوة صاحب الأرض",
         ["awayStrength"] = "قوة الضيف",
         ["attack"] = "قوة الهجوم",
@@ -85,3 +86,5 @@ public static class SwaggerDescriptions
             return Task.CompletedTask;
         });
 }
+
+

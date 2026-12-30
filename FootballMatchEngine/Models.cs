@@ -32,7 +32,7 @@ public sealed record TeamInput(
     IReadOnlyList<BenchPlayerInput> Bench,
     IReadOnlyList<SubstitutionInput> Substitutions);
 public sealed record MatchInput(long Seed, TeamInput Home, TeamInput Away, bool Knockout = false);
-public sealed record PlayerReport(int PlayerId, TeamSide Team, double Ability, double Form, double MatchRating);
+public sealed record PlayerReport(int PlayerId, TeamSide Team, double Ability, double Form, int MinutesPlayed, double? MatchRating);
 public sealed record ShootoutScore(int Home, int Away);
 
 public sealed record MatchEvent(int Minute, TeamSide Team, MatchEventType Type, int? PlayerId = null, int? AssistId = null, int? OutId = null, int? InId = null);
