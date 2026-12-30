@@ -3,7 +3,7 @@ namespace FootballMatchEngine;
 /// <summary>All tunable simulation values live here.</summary>
 public sealed record SimulationParameters
 {
-    public string EngineVersion { get; init; } = "1.7.0";
+    public string EngineVersion { get; init; } = "2.0.0";
     public int MatchMinutes { get; init; } = 90;
     public int MaxSubstitutions { get; init; } = 5;
     public double HomeAdvantage { get; init; } = 0;
@@ -36,10 +36,10 @@ public sealed record SimulationParameters
     public double SameGroupPositionPenalty { get; init; } = 0.25;
     public double OtherGroupPositionPenalty { get; init; } = 0.9;
 
-    public double FoulProbabilityPerMinute { get; init; } = 0.281;
+    public double FoulProbabilityPerMinute { get; init; } = 0.265;
     public double FoulRateImpact { get; init; } = 0.12;
     public double TacklesReduceFoulRateFactor { get; init; } = 0.15;
-    public double DefaultYellowCardProbability { get; init; } = 0.152;
+    public double DefaultYellowCardProbability { get; init; } = 0.163;
     public double SecondYellowCardProbability { get; init; } = 0.025;
     public double DirectRedProbabilityPerFoul { get; init; } = 0.0045;
     public double PenaltyProbabilityPerFoul { get; init; } = 0.0097;
@@ -51,6 +51,17 @@ public sealed record SimulationParameters
     public double CornerAfterSaveProbability { get; init; } = 0.6;
     public double CornerAfterMissProbability { get; init; } = 0.4;
     public double AssistProbability { get; init; } = 0.75;
+
+    public double RatingSpread { get; init; } = 1.0;
+    public double FormRange { get; init; } = 0.25;
+    public int MinAddedMinutes { get; init; } = 2;
+    public int MaxAddedMinutes { get; init; } = 6;
+    public int LatePhaseMinute { get; init; } = 70;
+    public double ChasingChanceMultiplier { get; init; } = 1.15;
+    public double CounterChanceMultiplier { get; init; } = 1.10;
+    public double TacklePerMinute { get; init; } = 0.42;
+    public double InterceptionPerMinute { get; init; } = 0.35;
+    public double InjuryPerTeamMinute { get; init; } = 0.0015;
 
     // Tactics (Balanced / Medium / Mixed are neutral)
     public double AttackingChanceMultiplier { get; init; } = 1.18;
@@ -68,4 +79,7 @@ public sealed record SimulationParameters
     public double LongBallAgainstHighPressMultiplier { get; init; } = 1.30;
     public double HighPressAgainstShortBonus { get; init; } = 0.12;
     public double ShortAgainstLowPressChanceMultiplier { get; init; } = 1.10;
+
+    // How much having more (or fewer) players in a line matters, in rating points
+    public double FormationImpact { get; init; } = 1.2;
 }
